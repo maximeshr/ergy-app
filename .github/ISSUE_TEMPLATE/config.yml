@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Ergy's website
+    url: https://ergy.coach
+    about: What Ergy is, and how to join the beta.
+  - name: Install guide
+    url: https://ergy.coach/install
+    about: How to install Ergy on your Mac and connect your rower.

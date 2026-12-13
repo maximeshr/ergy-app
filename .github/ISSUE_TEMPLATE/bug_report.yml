@@ -1,0 +1,56 @@
+name: Bug report
+description: Something in Ergy for Mac does not work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a problem. This issue is public: never paste your email, a sign-in link or anything from your Keychain.
+  - type: input
+    id: ergy-version
+    attributes:
+      label: Ergy's version
+      description: Shown in Settings › Account, beside "Ergy for Mac".
+      placeholder: "0.3.0"
+    validations:
+      required: true
+  - type: input
+    id: macos-version
+    attributes:
+      label: macOS version
+      description: Apple menu › About This Mac.
+      placeholder: "macOS 15.2"
+    validations:
+      required: true
+  - type: input
+    id: rower
+    attributes:
+      label: Rower model
+      description: Your rower's brand and model, and your heart rate strap if one was connected.
+      placeholder: "Concept2 RowErg with PM5, Polar H10"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps
+      description: What you did, step by step, so the problem can be seen again.
+      placeholder: |
+        1. Open Focus.
+        2. Row "8 × 500 m".
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+      description: Screenshots help. If a session was involved, say whether it was during Live or on its recap.
+    validations:
+      required: true
