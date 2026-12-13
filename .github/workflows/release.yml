@@ -174,9 +174,29 @@ jobs:
           echo "APPLE_API_KEY_PATH=$key" >> "$GITHUB_ENV"
           echo "✔ notarization key written"
 
+      - name: Find the previous release's source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # Each release carries source-sha.txt, the private source commit it was built from, so the
+        # rowers' notes (ergy#730) start where the last release stopped. None before it: the first release.
+        run: |
+          if gh release download --repo "$GITHUB_REPOSITORY" --pattern source-sha.txt --dir "$RUNNER_TEMP/previous" > /dev/null 2>&1; then
+            previous="$(tr -d '[:space:]' < "$RUNNER_TEMP/previous/source-sha.txt")"
+            if ! [[ "$previous" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::The latest release's source-sha.txt is not a commit sha."
+              exit 1
+            fi
+            echo "NOTES_SINCE=$previous" >> "$GITHUB_ENV"
+            echo "✔ notes since $previous"
+          else
+            echo "✔ first release: notes from every fragment"
+          fi
+
       - name: Build, sign and notarize
         working-directory: source
         env:
+          # Tauri skips the .dmg window's layout when CI=true unless told otherwise (ergy#764).
+          TAURI_BUNDLER_DMG_IGNORE_CI: "true"
           APPLE_SIGNING_IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
@@ -184,7 +204,10 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           VITE_ERGY_POSTHOG_KEY: ${{ secrets.VITE_ERGY_POSTHOG_KEY }}
         # release.ts prints one line a step and keeps every tool's output in a log on the runner.
-        run: node apps/desktop/scripts/release.ts --out "$OUT"
+        run: |
+          if [ -n "${NOTES_SINCE:-}" ]; then since=(--since "$NOTES_SINCE"); else since=(--first-release); fi
+          node apps/desktop/scripts/release.ts --out "$OUT" "${since[@]}"
+          echo "$SHA" > "$OUT/source-sha.txt"
 
       - name: Check out this repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -232,7 +255,8 @@ jobs:
             "$OUT/Ergy_aarch64.dmg" \
             "$OUT/Ergy.app.tar.gz" \
             "$OUT/Ergy.app.tar.gz.sig" \
-            "$OUT/latest.json"
+            "$OUT/latest.json" \
+            "$OUT/source-sha.txt"
           echo "✔ $TAG published"
 
       - name: Delete the keychain and keys
