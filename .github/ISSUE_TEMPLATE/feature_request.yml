@@ -1,0 +1,23 @@
+name: Feature request
+description: An idea that would make Ergy better for your training.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you are trying to do
+      description: The training or the moment where Ergy falls short today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: What Ergy could do about it.
+    validations:
+      required: true
+  - type: input
+    id: rower
+    attributes:
+      label: Rower model
+      description: Optional, if your idea depends on your rower.
