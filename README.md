@@ -8,13 +8,9 @@
 
 Concept2 PM5 · Tunturi · Bluetooth FTMS rowers
 
-[![Download for Mac](https://img.shields.io/badge/Download-for%20Mac-111827?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/maximeshr/ergy-app/releases/latest)
-&nbsp;
-[![ergy.coach](https://img.shields.io/badge/ergy.coach-website-111827?style=for-the-badge)](https://ergy.coach)
+[![Download for Mac](https://img.shields.io/badge/Download-for%20Mac-111827?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/maximeshr/ergy-app/releases/latest) [![ergy.coach](https://img.shields.io/badge/ergy.coach-website-111827?style=for-the-badge)](https://ergy.coach)
 
-![macOS 13.5+](https://img.shields.io/badge/macOS-13.5%2B-6b7280?style=flat-square)
-![Apple silicon](https://img.shields.io/badge/Apple%20silicon-arm64-6b7280?style=flat-square)
-![Free beta](https://img.shields.io/badge/beta-free-6b7280?style=flat-square)
+![macOS 13.5+](https://img.shields.io/badge/macOS-13.5%2B-6b7280?style=flat-square) ![Apple silicon](https://img.shields.io/badge/Apple%20silicon-arm64-6b7280?style=flat-square) ![Free beta](https://img.shields.io/badge/beta-free-6b7280?style=flat-square)
 
 <br>
 
