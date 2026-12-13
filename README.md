@@ -91,6 +91,8 @@ Each version's notes are in [CHANGELOG.md](CHANGELOG.md) and on its [release](ht
 
 This is where Ergy for Mac is released: its builds, its release notes and its issues. Ergy's source code is not here.
 
+Ergy for Mac is free to use during the beta, under its [license](LICENSE): redistribution is prohibited.
+
 <div align="center">
 <sub>Made for rowers who train alone · <a href="https://ergy.coach">ergy.coach</a> · <a href="https://ergy.coach/privacy">Privacy</a></sub>
 </div>
