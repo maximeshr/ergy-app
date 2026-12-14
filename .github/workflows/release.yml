@@ -206,7 +206,7 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          VITE_ERGY_POSTHOG_KEY: ${{ secrets.VITE_ERGY_POSTHOG_KEY }}
+          VITE_ERGY_POSTHOG_KEY: ${{ secrets.ERGY_POSTHOG_KEY }}
         # release.ts prints one line a step and keeps every tool's output in a log on the runner.
         run: |
           if [ -n "${NOTES_SINCE:-}" ]; then since=(--since "$NOTES_SINCE"); else since=(--first-release); fi
