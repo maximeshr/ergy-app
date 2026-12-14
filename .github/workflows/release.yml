@@ -174,6 +174,12 @@ jobs:
           echo "APPLE_API_KEY_PATH=$key" >> "$GITHUB_ENV"
           echo "✔ notarization key written"
 
+      # release.ts builds the disk image with dmgbuild, which needs Python 3.11 or newer (ergy#770).
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
       - name: Find the previous release's source
         env:
           GH_TOKEN: ${{ github.token }}
@@ -195,8 +201,6 @@ jobs:
       - name: Build, sign and notarize
         working-directory: source
         env:
-          # Tauri skips the .dmg window's layout when CI=true unless told otherwise (ergy#764).
-          TAURI_BUNDLER_DMG_IGNORE_CI: "true"
           APPLE_SIGNING_IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
