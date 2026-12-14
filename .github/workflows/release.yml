@@ -1,0 +1,270 @@
+name: Release
+
+# Builds, signs, notarizes and publishes Ergy for Mac from the private source.
+# maximeshr/ergy's release workflow dispatches it once per released version; a run by hand takes the same inputs.
+# No pull_request or pull_request_target trigger: a fork's code never runs here with a secret.
+on:
+  repository_dispatch:
+    types: [desktop-release]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Ergy for Mac's version, as apps/desktop/package.json holds it on main (0.3.0)"
+        required: true
+        type: string
+      sha:
+        description: "The chore(release) commit of maximeshr/ergy that holds that version (40 hex characters)"
+        required: true
+        type: string
+
+# Two runs of one version wait for each other, never run side by side, and are never cancelled.
+concurrency:
+  group: desktop-release-${{ github.event.client_payload.version || inputs.version }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  check:
+    name: Check the request
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      build: ${{ steps.exists.outputs.build }}
+      version: ${{ steps.payload.outputs.version }}
+      sha: ${{ steps.payload.outputs.sha }}
+    steps:
+      - name: Read the payload
+        id: payload
+        # The payload is read through env, never written into the script.
+        env:
+          VERSION: ${{ github.event.client_payload.version || inputs.version }}
+          SHA: ${{ github.event.client_payload.sha || inputs.sha }}
+        run: |
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::The version is not major.minor.patch."
+            exit 1
+          fi
+          if ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::The sha is not 40 lowercase hex characters."
+            exit 1
+          fi
+          {
+            echo "version=$VERSION"
+            echo "sha=$SHA"
+          } >> "$GITHUB_OUTPUT"
+          echo "Ergy for Mac $VERSION from $SHA."
+      - name: Skip a version already released
+        id: exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: desktop-v${{ steps.payload.outputs.version }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2> "$RUNNER_TEMP/view.err"; then
+            echo "$TAG is already released: nothing to do."
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          elif grep -q "release not found" "$RUNNER_TEMP/view.err"; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Could not read whether $TAG exists."
+            exit 1
+          fi
+
+  release:
+    name: Build and publish
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: macos-latest
+    environment: release
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      SHA: ${{ needs.check.outputs.sha }}
+      TAG: desktop-v${{ needs.check.outputs.version }}
+      # The bot's install skips the source's git hooks.
+      VP_GIT_HOOKS: "0"
+    steps:
+      - name: Choose the output folder
+        run: echo "OUT=$RUNNER_TEMP/release" >> "$GITHUB_ENV"
+
+      - name: Check out the source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: maximeshr/ergy
+          ref: ${{ needs.check.outputs.sha }}
+          path: source
+          fetch-depth: 0
+          ssh-key: ${{ secrets.ERGY_SOURCE_DEPLOY_KEY }}
+          # The deploy key leaves no trace in the checkout's git config for the later steps.
+          persist-credentials: false
+
+      - name: Refuse a commit not released on main
+        working-directory: source
+        run: |
+          if ! git merge-base --is-ancestor "$SHA" origin/main; then
+            echo "::error::$SHA is not on maximeshr/ergy's main."
+            exit 1
+          fi
+          held="$(jq -r .version apps/desktop/package.json)"
+          if [ "$held" != "$VERSION" ]; then
+            echo "::error::apps/desktop/package.json at $SHA holds $held, not $VERSION."
+            exit 1
+          fi
+
+      - name: Find the release script
+        working-directory: source
+        run: |
+          if [ ! -f apps/desktop/scripts/release.ts ]; then
+            echo "::error::apps/desktop/scripts/release.ts does not exist at $SHA: the release script (maximeshr/ergy#692) has not landed on main yet."
+            exit 1
+          fi
+
+      - name: Install Vite+
+        uses: voidzero-dev/setup-vp@12ac3887d08942687c0a9b09c59b320aacd7bf11 # v1.22.1
+        with:
+          working-directory: source
+          cache: false
+
+      - name: Install the dependencies
+        working-directory: source
+        # Only one line reaches the public log; the full output stays on the runner.
+        run: |
+          if vp install --frozen-lockfile > "$RUNNER_TEMP/install.log" 2>&1; then
+            echo "✔ dependencies installed"
+          else
+            status=$?
+            echo "::error::vp install failed with exit code $status."
+            exit "$status"
+          fi
+
+      - name: Import the Developer ID certificate
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/ergy-release.keychain-db"
+          password="$(openssl rand -base64 32)"
+          echo "::add-mask::$password"
+          certificate="$RUNNER_TEMP/developer-id.p12"
+          printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > "$certificate"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$certificate" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign > /dev/null
+          rm -f "$certificate"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" > /dev/null
+          # Word splitting is wanted: the runner's keychain paths hold no space.
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          echo "✔ certificate imported"
+
+      - name: Write the notarization key
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          key="$RUNNER_TEMP/notary/AuthKey_$APPLE_API_KEY.p8"
+          echo "::add-mask::$key"
+          mkdir -p "$(dirname "$key")"
+          printf '%s' "$APPLE_API_KEY_P8" > "$key"
+          chmod 600 "$key"
+          echo "APPLE_API_KEY_PATH=$key" >> "$GITHUB_ENV"
+          echo "✔ notarization key written"
+
+      # release.ts builds the disk image with dmgbuild, which needs Python 3.11 or newer (ergy#770).
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Find the previous release's source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # Each release carries source-sha.txt, the private source commit it was built from, so the
+        # rowers' notes (ergy#730) start where the last release stopped. None before it: the first release.
+        run: |
+          if gh release download --repo "$GITHUB_REPOSITORY" --pattern source-sha.txt --dir "$RUNNER_TEMP/previous" > /dev/null 2>&1; then
+            previous="$(tr -d '[:space:]' < "$RUNNER_TEMP/previous/source-sha.txt")"
+            if ! [[ "$previous" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::The latest release's source-sha.txt is not a commit sha."
+              exit 1
+            fi
+            echo "NOTES_SINCE=$previous" >> "$GITHUB_ENV"
+            echo "✔ notes since $previous"
+          else
+            echo "✔ first release: notes from every fragment"
+          fi
+
+      - name: Build, sign and notarize
+        working-directory: source
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          VITE_ERGY_POSTHOG_KEY: ${{ secrets.ERGY_POSTHOG_KEY }}
+        # release.ts prints one line a step and keeps every tool's output in a log on the runner.
+        run: |
+          if [ -n "${NOTES_SINCE:-}" ]; then since=(--since "$NOTES_SINCE"); else since=(--first-release); fi
+          node apps/desktop/scripts/release.ts --out "$OUT" "${since[@]}"
+          echo "$SHA" > "$OUT/source-sha.txt"
+
+      - name: Check out this repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: public
+          ref: main
+
+      - name: Publish the release
+        working-directory: public
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "::error::$TAG was released while this run built it."
+            exit 1
+          fi
+          for file in "Ergy_${VERSION}_aarch64.dmg" Ergy_aarch64.dmg Ergy.app.tar.gz Ergy.app.tar.gz.sig latest.json notes.md; do
+            if [ ! -f "$OUT/$file" ]; then
+              echo "::error::release.ts did not write $file."
+              exit 1
+            fi
+          done
+          {
+            echo "# Changelog"
+            echo
+            echo "Each release of Ergy for Mac adds its notes here, newest first."
+            echo
+            echo "## $VERSION"
+            echo
+            cat "$OUT/notes.md"
+            tail -n +4 CHANGELOG.md
+          } > "$RUNNER_TEMP/CHANGELOG.md"
+          mv "$RUNNER_TEMP/CHANGELOG.md" CHANGELOG.md
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add CHANGELOG.md
+          git commit -q -m "docs: add Ergy for Mac $VERSION to the changelog"
+          git push -q origin HEAD:main
+          gh release create "$TAG" \
+            --title "Ergy for Mac $VERSION" \
+            --notes-file "$OUT/notes.md" \
+            --target "$(git rev-parse HEAD)" \
+            --latest \
+            "$OUT/Ergy_${VERSION}_aarch64.dmg" \
+            "$OUT/Ergy_aarch64.dmg" \
+            "$OUT/Ergy.app.tar.gz" \
+            "$OUT/Ergy.app.tar.gz.sig" \
+            "$OUT/latest.json" \
+            "$OUT/source-sha.txt"
+          echo "✔ $TAG published"
+
+      - name: Delete the keychain and keys
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/ergy-release.keychain-db" 2> /dev/null || true
+          rm -rf "$RUNNER_TEMP/notary" "$RUNNER_TEMP/developer-id.p12" "$OUT"
