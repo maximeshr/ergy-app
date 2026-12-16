@@ -1,0 +1,208 @@
+name: Mobile release
+
+# Builds Ergy for iPhone and iPad from the private source and uploads it to TestFlight.
+# maximeshr/ergy's release workflow dispatches it once per released version; a run by hand takes the same inputs.
+# No pull_request or pull_request_target trigger: a fork's code never runs here with a secret.
+# The upload distributes nothing to external testers: Beta App Review and the external group are manual
+# in App Store Connect.
+on:
+  repository_dispatch:
+    types: [mobile-release]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "The app's version, as apps/mobile/package.json holds it on main (0.3.0)"
+        required: true
+        type: string
+      sha:
+        description: "The chore(release) commit of maximeshr/ergy that holds that version (40 hex characters)"
+        required: true
+        type: string
+
+# Two runs of one version wait for each other, never run side by side, and are never cancelled.
+concurrency:
+  group: mobile-release-${{ github.event.client_payload.version || inputs.version }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  check:
+    name: Check the request
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.payload.outputs.version }}
+      sha: ${{ steps.payload.outputs.sha }}
+    steps:
+      - name: Read the payload
+        id: payload
+        # The payload is read through env, never written into the script.
+        env:
+          VERSION: ${{ github.event.client_payload.version || inputs.version }}
+          SHA: ${{ github.event.client_payload.sha || inputs.sha }}
+        run: |
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::The version is not major.minor.patch."
+            exit 1
+          fi
+          if ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::The sha is not 40 lowercase hex characters."
+            exit 1
+          fi
+          {
+            echo "version=$VERSION"
+            echo "sha=$SHA"
+          } >> "$GITHUB_OUTPUT"
+          echo "Ergy for iPhone and iPad $VERSION from $SHA."
+
+  release:
+    name: Build and upload
+    needs: check
+    # macOS 26 ships the Xcode 26 the release script asks for.
+    runs-on: macos-26
+    environment: release
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      SHA: ${{ needs.check.outputs.sha }}
+      # The bot's install skips the source's git hooks.
+      VP_GIT_HOOKS: "0"
+    steps:
+      - name: Choose the output folder
+        run: echo "OUT=$RUNNER_TEMP/mobile-release" >> "$GITHUB_ENV"
+
+      # Before the long build, and by their names alone.
+      - name: Check the signing secrets
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          IOS_DISTRIBUTION_CERTIFICATE: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE }}
+          IOS_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_PASSWORD }}
+          IOS_PROVISIONING_PROFILE: ${{ secrets.IOS_PROVISIONING_PROFILE }}
+        run: |
+          missing=0
+          for name in APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_P8 IOS_DISTRIBUTION_CERTIFICATE \
+            IOS_DISTRIBUTION_CERTIFICATE_PASSWORD IOS_PROVISIONING_PROFILE; do
+            if [ -z "${!name}" ]; then
+              echo "::error::The release environment has no $name secret."
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+      # main alone: a full fetch (fetch-depth 0) would list every private branch and tag in this public log.
+      - name: Check out the source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: maximeshr/ergy
+          ref: main
+          path: source
+          fetch-depth: 500
+          ssh-key: ${{ secrets.ERGY_SOURCE_DEPLOY_KEY }}
+          # The deploy key leaves no trace in the checkout's git config for the later steps.
+          persist-credentials: false
+
+      - name: Refuse a commit not released on main
+        working-directory: source
+        run: |
+          if ! git merge-base --is-ancestor "$SHA" origin/main 2> /dev/null; then
+            echo "::error::$SHA is not on maximeshr/ergy's main."
+            exit 1
+          fi
+          # Quiet: a checkout would otherwise print the private commit's subject.
+          git checkout --quiet --detach "$SHA"
+          held="$(jq -r .version apps/mobile/package.json)"
+          if [ "$held" != "$VERSION" ]; then
+            echo "::error::apps/mobile/package.json at $SHA holds $held, not $VERSION."
+            exit 1
+          fi
+
+      - name: Find the release script
+        working-directory: source
+        run: |
+          if ! grep -q IOS_PROVISIONING_PROFILE_PATH apps/mobile/scripts/release-ios.ts 2> /dev/null; then
+            echo "::error::apps/mobile/scripts/release-ios.ts at $SHA does not sign with a provisioning profile: it has not landed on main yet."
+            exit 1
+          fi
+
+      - name: Install Vite+
+        uses: voidzero-dev/setup-vp@12ac3887d08942687c0a9b09c59b320aacd7bf11 # v1.22.1
+        with:
+          working-directory: source
+          cache: false
+          # Its own install would print the private workspace's packages to this public log.
+          run-install: false
+
+      # Before any secret is on disk, so no dependency's install script can read one.
+      - name: Install the dependencies
+        working-directory: source
+        # Only one line reaches the public log; the full output stays on the runner.
+        run: |
+          if vp install --frozen-lockfile > "$RUNNER_TEMP/install.log" 2>&1; then
+            echo "✔ dependencies installed"
+          else
+            status=$?
+            echo "::error::vp install failed with exit code $status."
+            exit "$status"
+          fi
+
+      - name: Import the Apple Distribution certificate
+        env:
+          IOS_DISTRIBUTION_CERTIFICATE: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE }}
+          IOS_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/ergy-mobile.keychain-db"
+          password="$(openssl rand -base64 32)"
+          echo "::add-mask::$password"
+          certificate="$RUNNER_TEMP/distribution.p12"
+          printf '%s' "$IOS_DISTRIBUTION_CERTIFICATE" | base64 --decode > "$certificate"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$certificate" -k "$keychain" -P "$IOS_DISTRIBUTION_CERTIFICATE_PASSWORD" -T /usr/bin/codesign > /dev/null
+          rm -f "$certificate"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" > /dev/null
+          # Word splitting is wanted: the runner's keychain paths hold no space.
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          echo "✔ certificate imported"
+
+      - name: Write the provisioning profile and the App Store Connect key
+        env:
+          IOS_PROVISIONING_PROFILE: ${{ secrets.IOS_PROVISIONING_PROFILE }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          folder="$RUNNER_TEMP/signing"
+          key="$folder/AuthKey_$APPLE_API_KEY.p8"
+          echo "::add-mask::$key"
+          mkdir -p "$folder"
+          printf '%s' "$IOS_PROVISIONING_PROFILE" | base64 --decode > "$folder/ergy.mobileprovision"
+          printf '%s' "$APPLE_API_KEY_P8" > "$key"
+          chmod 600 "$key"
+          {
+            echo "IOS_PROVISIONING_PROFILE_PATH=$folder/ergy.mobileprovision"
+            echo "APP_STORE_CONNECT_KEY_PATH=$key"
+          } >> "$GITHUB_ENV"
+          echo "✔ profile and key written"
+
+      - name: Build, sign and upload
+        working-directory: source
+        env:
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APPLE_API_KEY }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER }}
+        # release-ios.ts prints one line a step and keeps every tool's output in a log on the runner.
+        # The build number is the minute in UTC: new and higher on every run, a rerun included.
+        run: |
+          node apps/mobile/scripts/release-ios.ts --out "$OUT" --version "$VERSION" \
+            --build-number "$(date -u +%Y%m%d%H%M)" --upload
+
+      - name: Delete the keychain, the key and the build
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/ergy-mobile.keychain-db" 2> /dev/null || true
+          rm -rf "$RUNNER_TEMP/signing" "$RUNNER_TEMP/distribution.p12" "$OUT" \
+            "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
