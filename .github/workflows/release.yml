@@ -90,13 +90,15 @@ jobs:
       - name: Choose the output folder
         run: echo "OUT=$RUNNER_TEMP/release" >> "$GITHUB_ENV"
 
+      # main alone: a full fetch (fetch-depth 0) would list every private branch and tag in this public log.
+      # The depth covers main's whole history, which the release notes read since the last release.
       - name: Check out the source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: maximeshr/ergy
-          ref: ${{ needs.check.outputs.sha }}
+          ref: main
           path: source
-          fetch-depth: 0
+          fetch-depth: 100000
           ssh-key: ${{ secrets.ERGY_SOURCE_DEPLOY_KEY }}
           # The deploy key leaves no trace in the checkout's git config for the later steps.
           persist-credentials: false
@@ -104,10 +106,11 @@ jobs:
       - name: Refuse a commit not released on main
         working-directory: source
         run: |
-          if ! git merge-base --is-ancestor "$SHA" origin/main; then
+          if ! git merge-base --is-ancestor "$SHA" origin/main 2> /dev/null; then
             echo "::error::$SHA is not on maximeshr/ergy's main."
             exit 1
           fi
+          git checkout --quiet --detach "$SHA"
           held="$(jq -r .version apps/desktop/package.json)"
           if [ "$held" != "$VERSION" ]; then
             echo "::error::apps/desktop/package.json at $SHA holds $held, not $VERSION."
@@ -127,6 +130,8 @@ jobs:
         with:
           working-directory: source
           cache: false
+          # Its own install would print the private workspace's packages to this public log.
+          run-install: false
 
       - name: Install the dependencies
         working-directory: source
