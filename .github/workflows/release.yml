@@ -164,6 +164,15 @@ jobs:
           # Word splitting is wanted: the runner's keychain paths hold no space.
           # shellcheck disable=SC2046
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          # The runner's keychains lack Apple's Developer ID G2 intermediate, so codesign cannot build the
+          # certificate's chain: import the public intermediate, pinned by its SHA-256.
+          intermediate="$RUNNER_TEMP/DeveloperIDG2CA.cer"
+          curl -fsSL https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer -o "$intermediate"
+          echo "f16cd3c54c7f83cea4bf1a3e6a0819c8aaa8e4a1528fd144715f350643d2df3a  $intermediate" | shasum -a 256 -c - > /dev/null
+          security import "$intermediate" -k "$keychain" > /dev/null
+          rm -f "$intermediate"
+          # Names the signing identity, or shows there is none: no secret in it
+          security find-identity -v -p codesigning "$keychain"
           echo "✔ certificate imported"
 
       - name: Write the notarization key
