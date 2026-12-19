@@ -2,6 +2,23 @@
 
 Each release of Ergy for Mac adds its notes here, newest first.
 
+## 0.4.0
+
+- **Devices** connect a WaterRower SmartRow
+- **Devices** your rower or strap isn't listed? Send Ergy a two-minute recording of it from Devices, so a later version can read it
+- **Devices** reconnecting your rower at launch no longer shows as a search, and it stops after 20 seconds when the rower stays off
+- **History** shows every session of your account, the ones rowed on your phone included, and Recent and Focus name your last one wherever you rowed it.
+- **Devices** Ergy connects to Domyos rowers such as the 500B and shows their strokes, stroke rate, pace and calories live; their distance, and saving their sessions, come later
+- **Devices** More Bluetooth rowers show their figures: WHIPR rowers now show theirs, and rowers that send each stroke in two parts, such as Yosuda, First Degree Fitness and Technogym SkillRow, save their distance, pace and power with every stroke
+- **Live** a Concept2 PM5 you stop rowing no longer shows its last stroke rate, split and power, and PM5s that send a shorter status now show their figures
+- **Devices** Ergy connects to the Echelon Row and Row Sport and shows their strokes, stroke rate, pace, distance, calories and resistance live; other Echelon rowers are not tested yet
+- **Devices** Ergy connects to iConsole+ rowers and the Merach R11S and shows their time, strokes, stroke rate, distance, pace and power live
+- **Devices** Ergy connects to FitShow rowers such as the Topiom water rower and shows their strokes, stroke rate, power and distance live
+- **Devices** Ergy connects to CARE rowers, such as the CARE Jet 600, and shows their strokes, stroke rate, distance and power live
+- **Devices** Ergy connects to ProForm rowers with an iFit console (Sport RL, 750R) and shows their strokes, stroke rate, pace, distance, power and resistance live; not tested on a real ProForm yet
+- **Account** the account menu is shorter: Settings opens Profile, and Send feedback opens its own Feedback page.
+- **Feedback** attach up to five screenshots or videos to a message, and the form is laid out anew.
+
 ## 0.3.0
 
 - **Welcome** to the first beta of Ergy for Mac: free during the beta
