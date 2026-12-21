@@ -2,6 +2,10 @@
 
 Each release of Ergy for Mac adds its notes here, newest first.
 
+## 0.6.0
+
+- Fixes and improvements.
+
 ## 0.5.0
 
 - **Account** when Ergy cannot reach its server, the message says so plainly instead of showing the server's address
