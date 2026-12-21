@@ -2,6 +2,10 @@
 
 Each release of Ergy for Mac adds its notes here, newest first.
 
+## 0.6.1
+
+- Fixes and improvements.
+
 ## 0.6.0
 
 - Fixes and improvements.
