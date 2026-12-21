@@ -1,6 +1,7 @@
 name: Mobile release
 
-# Builds Ergy for iPhone and iPad from the private source and uploads it to TestFlight.
+# Builds Ergy for iPhone and iPad from the private source and uploads it to TestFlight, and builds Ergy for Android's
+# signed APK and publishes it here.
 # maximeshr/ergy's release workflow dispatches it once per released version; a run by hand takes the same inputs.
 # No pull_request or pull_request_target trigger: a fork's code never runs here with a secret.
 # The upload distributes nothing to external testers: Beta App Review and the external group are manual
@@ -53,7 +54,7 @@ jobs:
             echo "version=$VERSION"
             echo "sha=$SHA"
           } >> "$GITHUB_OUTPUT"
-          echo "Ergy for iPhone and iPad $VERSION from $SHA."
+          echo "Ergy for iPhone, iPad and Android $VERSION from $SHA."
 
   release:
     name: Build and upload
@@ -206,3 +207,186 @@ jobs:
           security delete-keychain "$RUNNER_TEMP/ergy-mobile.keychain-db" 2> /dev/null || true
           rm -rf "$RUNNER_TEMP/signing" "$RUNNER_TEMP/distribution.p12" "$OUT" \
             "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+
+  # Ergy for Android: the APK rowers install by hand, published on this repository's releases, and the App Bundle kept
+  # as a short-lived artifact for a later Google Play upload. Neither release is ever marked Latest: every Mac reads
+  # releases/latest/download/latest.json, and the Mac release's notes start at the Latest release's source-sha.txt.
+  #
+  # Two releases per run:
+  # - mobile-v<version>: Ergy.apk, Ergy-<version>-<versionCode>.apk and apk-verification.txt of that version;
+  # - android-latest: a fixed tag whose Ergy.apk and apk-verification.txt each run replaces, so
+  #   https://github.com/maximeshr/ergy-app/releases/download/android-latest/Ergy.apk always serves the newest APK,
+  #   the link ergy.coach can give, while releases/latest/download/ stays the Mac's.
+  android:
+    name: Build and publish the Android APK
+    needs: check
+    runs-on: ubuntu-latest
+    environment: release
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      SHA: ${{ needs.check.outputs.sha }}
+      TAG: mobile-v${{ needs.check.outputs.version }}
+      # The bot's install skips the source's git hooks.
+      VP_GIT_HOOKS: "0"
+    steps:
+      - name: Choose the output folder
+        run: echo "OUT=$RUNNER_TEMP/android-release" >> "$GITHUB_ENV"
+
+      # Before the long build, and by their names alone.
+      - name: Check the signing secrets
+        env:
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          missing=0
+          for name in ANDROID_KEYSTORE ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::The release environment has no $name secret."
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+      # main alone: a full fetch (fetch-depth 0) would list every private branch and tag in this public log.
+      - name: Check out the source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: maximeshr/ergy
+          ref: main
+          path: source
+          fetch-depth: 500
+          ssh-key: ${{ secrets.ERGY_SOURCE_DEPLOY_KEY }}
+          # The deploy key leaves no trace in the checkout's git config for the later steps.
+          persist-credentials: false
+
+      - name: Refuse a commit not released on main
+        working-directory: source
+        run: |
+          if ! git merge-base --is-ancestor "$SHA" origin/main 2> /dev/null; then
+            echo "::error::$SHA is not on maximeshr/ergy's main."
+            exit 1
+          fi
+          # Quiet: a checkout would otherwise print the private commit's subject.
+          git checkout --quiet --detach "$SHA"
+          held="$(jq -r .version apps/mobile/package.json)"
+          if [ "$held" != "$VERSION" ]; then
+            echo "::error::apps/mobile/package.json at $SHA holds $held, not $VERSION."
+            exit 1
+          fi
+
+      - name: Find the release script
+        working-directory: source
+        run: |
+          if [ ! -f apps/mobile/scripts/release-android.ts ]; then
+            echo "::error::apps/mobile/scripts/release-android.ts does not exist at $SHA: it has not landed on main yet."
+            exit 1
+          fi
+
+      - name: Install Vite+
+        uses: voidzero-dev/setup-vp@12ac3887d08942687c0a9b09c59b320aacd7bf11 # v1.22.1
+        with:
+          working-directory: source
+          cache: false
+          # Its own install would print the private workspace's packages to this public log.
+          run-install: false
+
+      # Before any secret is on disk, so no dependency's install script can read one.
+      - name: Install the dependencies
+        working-directory: source
+        # Only one line reaches the public log; the full output stays on the runner.
+        run: |
+          if vp install --frozen-lockfile > "$RUNNER_TEMP/install.log" 2>&1; then
+            echo "✔ dependencies installed"
+          else
+            status=$?
+            echo "::error::vp install failed with exit code $status."
+            exit "$status"
+          fi
+
+      # The Android Gradle plugin runs on Java 17 or later; JAVA_HOME names it for the release script.
+      - name: Set up Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # The SDK's licenses accepted and its tools on PATH; Gradle fetches the platform and the NDK the build names.
+      - name: Set up the Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          log-accepted-android-sdk-licenses: false
+
+      - name: Write the upload key
+        env:
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+        run: |
+          keystore="$RUNNER_TEMP/signing/upload.p12"
+          mkdir -p "$(dirname "$keystore")"
+          printf '%s' "$ANDROID_KEYSTORE" | base64 --decode > "$keystore"
+          chmod 600 "$keystore"
+          echo "ANDROID_KEYSTORE_PATH=$keystore" >> "$GITHUB_ENV"
+          echo "✔ upload key written"
+
+      - name: Build and sign
+        working-directory: source
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        # release-android.ts prints one line a step and keeps every tool's output in a log on the runner.
+        # The version code is the minutes since 2026-01-01 UTC: higher on every run, a rerun included, so an
+        # installed APK always updates to the next one, and under Android's 2100000000 limit for about 4,000 years.
+        # The iOS build number (yyyymmddhhmm) would overflow it. A build by hand takes the same form of number.
+        run: |
+          version_code=$(( ($(date -u +%s) - $(date -u -d 2026-01-01T00:00:00Z +%s)) / 60 ))
+          echo "VERSION_CODE=$version_code" >> "$GITHUB_ENV"
+          node apps/mobile/scripts/release-android.ts --out "$OUT" --version "$VERSION" \
+            --version-code "$version_code"
+
+      # For a later Google Play upload, signed by the same upload key as the APK.
+      - name: Keep the App Bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Ergy-${{ env.VERSION }}-${{ env.VERSION_CODE }}.aab
+          path: ${{ env.OUT }}/Ergy.aab
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Publish the APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # --latest=false on every create: GitHub marks a new release Latest by default, which would move every
+        # Mac's update feed off the desktop release.
+        run: |
+          versioned="Ergy-${VERSION}-${VERSION_CODE}.apk"
+          for file in Ergy.apk "$versioned" apk-verification.txt; do
+            if [ ! -f "$OUT/$file" ]; then
+              echo "::error::release-android.ts did not write $file."
+              exit 1
+            fi
+          done
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --latest=false \
+              --title "Ergy for Android $VERSION" \
+              --notes "Ergy for Android $VERSION, signed and verified: apk-verification.txt holds its certificate's SHA-256."
+          fi
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+            "$OUT/Ergy.apk" "$OUT/$versioned" "$OUT/apk-verification.txt"
+          if ! gh release view android-latest --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release create android-latest --repo "$GITHUB_REPOSITORY" --latest=false \
+              --title "Ergy for Android, latest build" --notes "The newest Ergy for Android APK."
+          fi
+          gh release upload android-latest --repo "$GITHUB_REPOSITORY" --clobber \
+            "$OUT/Ergy.apk" "$OUT/apk-verification.txt"
+          gh release edit android-latest --repo "$GITHUB_REPOSITORY" \
+            --notes "The newest Ergy for Android APK: $VERSION ($VERSION_CODE), also on [$TAG](https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG)."
+          echo "✔ $TAG and android-latest published"
+
+      - name: Delete the key and the build
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/signing" "$OUT"
