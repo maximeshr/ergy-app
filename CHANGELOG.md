@@ -2,6 +2,24 @@
 
 Each release of Ergy for Mac adds its notes here, newest first.
 
+## 0.7.0
+
+- **Live** shows the figure in large on a dial, and a PM5 adds a force curve page: turn it with the arrow keys, a swipe or the dots
+- **Live** shows the force curve page for a WaterRower SmartRow too, as for a PM5
+- **Workouts** the 2,000 m test comes first, with a 10-minute warm-up and a 5-minute cool-down, and the interval workouts now warm up and cool down for 5 minutes
+- **Live** races your best during the 2,000 m of the 2,000 m test, with the gap in seconds and both lanes, and shows your projected finish on a first test
+- **Settings** zones now come from your 2 km time and max heart rate, Live opens on your split, and the recap shows your time in each heart rate zone
+- **Recap** after a 2,000 m test, use its time as your 2 km time in one click
+- **Live** with the split in large, the dial shows your zone in splits, slower on the left, with your target
+- **Workouts** View on a built-in workout shows its steps, targets and notes, read only, and rows it from there
+- **Recap** Efforts shows each average split, power and heart rate with its zone, and Live with no rower goes back to the page you opened it from
+- **Live** the arrow over your main figure is bigger, so you see at a glance whether to push harder or ease off
+- **Workouts** set a step's effort as a split or power zone or range, and add a heart rate zone or cap on top
+- **Sign-in** an emailed link opened in another browser asks "Sign in as <address>?" first, the first link into an account Google or Apple made warns that it signs out its other devices, and Google or Apple connects to an existing account from Settings › Account on the web
+- **Ergy** says when you have used this month's requests, and the date they start again
+- **Programs** VoiceOver names the coming weeks of a repeating plan "to come", not "not followed"
+- **Live** a CARE rower's distance and calories no longer jump back or count twice after a noisy reading
+
 ## 0.6.1
 
 - Fixes and improvements.
