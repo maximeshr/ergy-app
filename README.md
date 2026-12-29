@@ -93,6 +93,8 @@ This is where Ergy for Mac is released: its builds, its release notes and its is
 
 Ergy for Android's signed APK is published here too, apart from the Mac's releases: each version on its `mobile-v<version>` release, and the newest one always at [releases/download/android-latest/Ergy.apk](https://github.com/maximeshr/ergy-app/releases/download/android-latest/Ergy.apk). Neither is ever marked Latest, which stays the Mac's release and its update feed.
 
+Once Google Play is set up, the same run also sends that version's App Bundle to Ergy's internal testing track on Google Play, signed by the same key as the APK, so a Play install and an APK from here update each other. The upload signs in through Workload Identity Federation: no Google key is stored in this repository.
+
 Ergy for Mac is free to use during the beta, under its [license](LICENSE): redistribution is prohibited.
 
 <div align="center">

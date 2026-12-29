@@ -1,7 +1,7 @@
 name: Mobile release
 
 # Builds Ergy for iPhone and iPad from the private source and uploads it to TestFlight, and builds Ergy for Android's
-# signed APK and publishes it here.
+# signed APK and publishes it here, then sends its App Bundle to Google Play's internal track once Play is set up.
 # maximeshr/ergy's release workflow dispatches it once per released version; a run by hand takes the same inputs.
 # No pull_request or pull_request_target trigger: a fork's code never runs here with a secret.
 # The upload distributes nothing to external testers: Beta App Review and the external group are manual
@@ -225,6 +225,8 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: write
+      # Workload Identity Federation's GitHub token, exchanged for Google Play's access token: no stored key.
+      id-token: write
     env:
       VERSION: ${{ needs.check.outputs.version }}
       SHA: ${{ needs.check.outputs.sha }}
@@ -348,7 +350,7 @@ jobs:
           node apps/mobile/scripts/release-android.ts --out "$OUT" --version "$VERSION" \
             --version-code "$version_code"
 
-      # For a later Google Play upload, signed by the same upload key as the APK.
+      # Kept a week, for the first Google Play upload by hand, signed by the same upload key as the APK.
       - name: Keep the App Bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -386,6 +388,45 @@ jobs:
           gh release edit android-latest --repo "$GITHUB_REPOSITORY" \
             --notes "The newest Ergy for Android APK: $VERSION ($VERSION_CODE), also on [$TAG](https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG)."
           echo "✔ $TAG and android-latest published"
+
+      # Off until the human set Play up (apps/mobile/README.md's "Google Play" in the source): the first bundle is
+      # uploaded by hand, then these variables of the release environment turn the upload on. The APK is published
+      # above whatever Play answers.
+      - name: Find the Play upload script
+        id: play
+        if: vars.PLAY_WORKLOAD_IDENTITY_PROVIDER != '' && vars.PLAY_SERVICE_ACCOUNT != ''
+        working-directory: source
+        run: |
+          if [ -f apps/mobile/scripts/upload-play.ts ]; then
+            echo "upload=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::apps/mobile/scripts/upload-play.ts does not exist at $SHA: no Google Play upload."
+          fi
+
+      - name: Sign in to Google Play
+        id: google
+        if: steps.play.outputs.upload == 'true'
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.PLAY_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.PLAY_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+          # No credentials file on the runner: only the masked access token, for the next step alone.
+          create_credentials_file: false
+          export_environment_variables: false
+
+      # upload-play.ts prints one line a step, and on a failure only the step, the HTTP status and Google's error code.
+      - name: Send the App Bundle to Google Play
+        if: steps.play.outputs.upload == 'true'
+        working-directory: source
+        env:
+          GOOGLE_PLAY_ACCESS_TOKEN: ${{ steps.google.outputs.access_token }}
+          # draft until the app's first release is published on Play, then completed.
+          PLAY_RELEASE_STATUS: ${{ vars.PLAY_RELEASE_STATUS || 'draft' }}
+        run: |
+          node apps/mobile/scripts/upload-play.ts --aab "$OUT/Ergy.aab" --track internal \
+            --status "$PLAY_RELEASE_STATUS" --release-name "$VERSION ($VERSION_CODE)"
 
       - name: Delete the key and the build
         if: always()
