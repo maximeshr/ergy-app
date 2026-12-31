@@ -2,6 +2,10 @@
 
 Each release of Ergy for Mac adds its notes here, newest first.
 
+## 0.9.0
+
+- Fixes and improvements.
+
 ## 0.8.0
 
 - **Live** the four figures always read split, power, cadence, heart rate from left to right in a band along the window's foot, and the dial, the force curve or the 2 km race, its lanes centered under the big number, stand in the middle above it
