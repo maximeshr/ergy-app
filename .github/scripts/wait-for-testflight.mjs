@@ -11,7 +11,7 @@ import { createPrivateKey, sign } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 
-/** App Store Connect's API, which a test points elsewhere through ASC_API_URL */
+/** App Store Connect's API; ASC_API_URL points it at a local stand-in to try the script, never set in the workflow */
 const API = process.env.ASC_API_URL ?? "https://api.appstoreconnect.apple.com";
 
 const fail = (message) => {
