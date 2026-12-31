@@ -2,6 +2,16 @@
 
 Each release of Ergy for Mac adds its notes here, newest first.
 
+## 0.8.0
+
+- **Live** the four figures always read split, power, cadence, heart rate from left to right in a band along the window's foot, and the dial, the force curve or the 2 km race, its lanes centered under the big number, stand in the middle above it
+- **Welcome** a new account sees four short screens after signing in: your zones, your heart rate, what you share, and connecting your rower, each skippable with Later
+- **Live** a workout's step decides the big figure, split, power or heart rate, and its color; on a free ride, and in the Free ride after a workout, a tap swaps split, power or heart rate in large, heart rate on its own zone colors; rests, warm ups and cool downs show your figure on its zone colors too, their time left on the top line
+- **Updates** a Mac too old for your account says so and updates in one click, your sessions kept
+- **Focus** a Pete Plan session started from Focus or the palette now shows your last split to hold or beat on Live, as Row it on Programs does
+- **Progress** keeps showing your last figures beside the error line when reading them again fails.
+- **Recap** charts each stroke of a Concept2 PM5 with its own power, no longer the previous stroke's
+
 ## 0.7.0
 
 - **Live** shows the figure in large on a dial, and a PM5 adds a force curve page: turn it with the arrow keys, a swipe or the dots
