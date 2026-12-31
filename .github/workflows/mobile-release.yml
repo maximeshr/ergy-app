@@ -6,6 +6,9 @@ name: Mobile release
 # No pull_request or pull_request_target trigger: a fork's code never runs here with a secret.
 # The upload distributes nothing to external testers: Beta App Review and the external group are manual
 # in App Store Connect.
+# Once a phone's build can be installed, the run publishes its version in a small JSON file (ios-published.json at
+# ios-latest, android-published.json at android-latest), which maximeshr/ergy's server reads to tell the phones
+# (maximeshr/ergy#1143).
 on:
   repository_dispatch:
     types: [mobile-release]
@@ -65,6 +68,8 @@ jobs:
     timeout-minutes: 90
     permissions:
       contents: read
+    outputs:
+      build: ${{ steps.upload.outputs.build }}
     env:
       VERSION: ${{ needs.check.outputs.version }}
       SHA: ${{ needs.check.outputs.sha }}
@@ -191,6 +196,7 @@ jobs:
           echo "✔ profile and key written"
 
       - name: Build, sign and upload
+        id: upload
         working-directory: source
         env:
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APPLE_API_KEY }}
@@ -198,8 +204,10 @@ jobs:
         # release-ios.ts prints one line a step and keeps every tool's output in a log on the runner.
         # The build number is the minute in UTC: new and higher on every run, a rerun included.
         run: |
+          build="$(date -u +%Y%m%d%H%M)"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
           node apps/mobile/scripts/release-ios.ts --out "$OUT" --version "$VERSION" \
-            --build-number "$(date -u +%Y%m%d%H%M)" --upload
+            --build-number "$build" --upload
 
       - name: Delete the keychain, the key and the build
         if: always()
@@ -207,6 +215,60 @@ jobs:
           security delete-keychain "$RUNNER_TEMP/ergy-mobile.keychain-db" 2> /dev/null || true
           rm -rf "$RUNNER_TEMP/signing" "$RUNNER_TEMP/distribution.p12" "$OUT" \
             "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+
+  # Announces the build once phones can install it: App Store Connect processes an upload in minutes to an hour, and
+  # only then do the internal testers get it. On its own Linux runner, so the Mac is freed once the upload is done.
+  announce-ios:
+    name: Announce the TestFlight build
+    needs: [check, release]
+    runs-on: ubuntu-latest
+    environment: release
+    timeout-minutes: 75
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      BUILD: ${{ needs.release.outputs.build }}
+    steps:
+      # This repository's own script alone, never the private source.
+      - name: Check out the announce script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      # Prints only the states Apple names, never its answers: this log is public.
+      - name: Wait until internal testers have the build
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          # App Store Connect's id of Ergy (coach.ergy.mobile).
+          APP_ID: "6847167666"
+        run: |
+          echo "OUT=$RUNNER_TEMP/ios-published.json" >> "$GITHUB_ENV"
+          OUT="$RUNNER_TEMP/ios-published.json" WAIT_MINUTES=60 node .github/scripts/wait-for-testflight.mjs
+
+      # ios-latest is a fixed tag, never marked Latest, whose ios-published.json each announce replaces. A rerun of an
+      # older version announces nothing older than what is published.
+      - name: Publish the announced version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          current="$(gh release download ios-latest --repo "$GITHUB_REPOSITORY" --pattern ios-published.json \
+            --output - 2> /dev/null | jq -r '.version // empty' 2> /dev/null || true)"
+          if [ -n "$current" ] && [ "$current" != "$VERSION" ] && \
+            [ "$(printf '%s\n%s\n' "$current" "$VERSION" | sort -V | tail -n 1)" = "$current" ]; then
+            echo "::notice::ios-latest already announces $current, newer than $VERSION: left as it is."
+            exit 0
+          fi
+          if ! gh release view ios-latest --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release create ios-latest --repo "$GITHUB_REPOSITORY" --latest=false \
+              --title "Ergy for iPhone and iPad, latest build" \
+              --notes "The newest Ergy for iPhone and iPad build on TestFlight, which ios-published.json names."
+          fi
+          gh release upload ios-latest --repo "$GITHUB_REPOSITORY" --clobber "$OUT"
+          echo "✔ ios-latest announces $VERSION ($BUILD)"
 
   # Ergy for Android: the APK rowers install by hand, published on this repository's releases, and the App Bundle kept
   # as a short-lived artifact for a later Google Play upload. Neither release is ever marked Latest: every Mac reads
@@ -385,6 +447,10 @@ jobs:
             "$OUT/Ergy.apk" "$OUT/apk-verification.txt"
           gh release edit android-latest --repo "$GITHUB_REPOSITORY" \
             --notes "The newest Ergy for Android APK: $VERSION ($VERSION_CODE), also on [$TAG](https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG)."
+          # After the APK, and naming it: maximeshr/ergy's server announces this version to the phones.
+          jq -n --arg version "$VERSION" --arg build "$VERSION_CODE" '{build: $build, version: $version}' \
+            > "$RUNNER_TEMP/android-published.json"
+          gh release upload android-latest --repo "$GITHUB_REPOSITORY" --clobber "$RUNNER_TEMP/android-published.json"
           echo "✔ $TAG and android-latest published"
 
       - name: Delete the key and the build
